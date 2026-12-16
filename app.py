@@ -10,12 +10,32 @@ state={'items':[],'status':{},'updated':None}
 lock=threading.Lock()
 def direct(u,s):
  p=urlparse(u); h=p.hostname or ''; d=sources[s]
- if not(h==d or h.endswith('.'+d)):return False
+ if p.scheme not in ('http','https') or not(h==d or h.endswith('.'+d) or (s=='Threads' and h in ('threads.net','www.threads.net'))):return False
  patterns={'Krisha':r'/a/show/\d+','OLX':r'/d/obyavlenie/','Korter':r'/.*(?:квартир|apartments|flat).*\d','TikTok':r'/@[^/]+/video/\d+','Instagram':r'/(p|reel)/[^/]+','Threads':r'/@[^/]+/post/','Telegram':r'/[^/]+/\d+','Facebook':r'/(posts|reel|videos|marketplace/item)/'}
  return bool(re.search(patterns[s],p.path))
+def public_search(s):
+ from urllib.parse import parse_qs
+ q=f'site:{sources[s]} Астана продам квартира'
+ r=requests.get('https://html.duckduckgo.com/html/',params={'q':q},headers={'User-Agent':'AstanaSocialHunter/0.2'},timeout=15)
+ r.raise_for_status()
+ soup=BeautifulSoup(r.text,'html.parser')
+ if soup.select_one('form#challenge-form, .anomaly-modal'):return [],'Поисковик ограничил автоматический доступ'
+ items=[]
+ for a in soup.select('a.result__a'):
+  u=a.get('href','')
+  if u.startswith('//'):u='https:'+u
+  u=parse_qs(urlparse(u).query).get('uddg',[u])[0]
+  if not direct(u,s):continue
+  parent=a.find_parent(class_='result')
+  snippet=parent.select_one('.result__snippet') if parent else None
+  t=a.get_text(' ',strip=True)+' '+(snippet.get_text(' ',strip=True) if snippet else '')
+  items.append({'url':u,'text':t,'source':s,'status':'Индексированная публикация; дата, параметры и доступность не подтверждены'})
+ return items,('Публичный индекс: '+str(len(items))+' кандидатов') if soup.select('a.result__a') else 'Нет читаемой выдачи; доступ или результаты не подтверждены'
 def scan_source(s):
  key=os.getenv('BRAVE_API_KEY')
- if not key:return [],'Поисковый API не настроен'
+ if not key:
+  try:return public_search(s)
+  except Exception as e:return [],'Публичный поиск недоступен: '+type(e).__name__
  try:
   r=requests.get('https://api.search.brave.com/res/v1/web/search',headers={'X-Subscription-Token':key,'Accept':'application/json'},params={'q':f'site:{sources[s]} Астана продам квартира 2 3 комнатная тенге','count':20,'freshness':'pw'},timeout=15);r.raise_for_status()
   items=[]
