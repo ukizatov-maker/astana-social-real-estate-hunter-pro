@@ -31,11 +31,35 @@ def public_search(s):
   t=a.get_text(' ',strip=True)+' '+(snippet.get_text(' ',strip=True) if snippet else '')
   items.append({'url':u,'text':t,'source':s,'status':'Индексированная публикация; дата, параметры и доступность не подтверждены'})
  return items,('Публичный индекс: '+str(len(items))+' кандидатов') if soup.select('a.result__a') else 'Нет читаемой выдачи; доступ или результаты не подтверждены'
+def direct_search(s):
+ from urllib.parse import urljoin
+ urls={'Krisha':'https://krisha.kz/prodazha/kvartiry/astana/?das[live.rooms]=2,3&das[price][to]=40000000&das[live.square][to]=100','OLX':'https://www.olx.kz/nedvizhimost/kvartiry/prodazha-kvartir/astana/','Korter':'https://korter.kz/продажа-квартир-астана'}
+ if s not in urls:return [],'Прямой поиск требует доступного API или публичного индекса'
+ r=requests.get(urls[s],timeout=(8,15),headers={'User-Agent':'AstanaSocialHunter/0.3'})
+ r.raise_for_status()
+ soup=BeautifulSoup(r.text,'html.parser')
+ items={}
+ for a in soup.select('a[href]'):
+  u=urljoin(r.url,a['href']).split('?')[0]
+  if not direct(u,s):continue
+  t=a.get_text(' ',strip=True)
+  if not t:continue
+  items[u]={'url':u,'text':t,'source':s,'status':'Кандидат с сайта; цена, адрес, площадь и наличие требуют проверки'}
+ return list(items.values())[:40],f'Прямой источник: {len(items)} ссылок; соответствие не проверено'
 def scan_source(s):
  key=os.getenv('BRAVE_API_KEY')
  if not key:
-  try:return public_search(s)
-  except Exception as e:return [],'Публичный поиск недоступен: '+type(e).__name__
+  errors=[]
+  if s in ('Krisha','OLX','Korter'):
+   try:
+    a,b=direct_search(s)
+    if a:return a,b
+    errors.append(b)
+   except Exception as e:errors.append('Сайт: '+type(e).__name__)
+  try:
+   a,b=public_search(s)
+   return a,'; '.join(errors+[b])
+  except Exception as e:return [],'; '.join(errors+['Индекс: '+type(e).__name__])
  try:
   r=requests.get('https://api.search.brave.com/res/v1/web/search',headers={'X-Subscription-Token':key,'Accept':'application/json'},params={'q':f'site:{sources[s]} Астана продам квартира 2 3 комнатная тенге','count':20,'freshness':'pw'},timeout=15);r.raise_for_status()
   items=[]
